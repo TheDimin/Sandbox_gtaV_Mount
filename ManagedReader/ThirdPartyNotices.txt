@@ -3,6 +3,7 @@ MIT License
 Copyright (c) 2026 Richard Saville
 
 Format structures ported from CodeWalker, Copyright (c) 2015 Neodymium and dexyfex (MIT).
+NLayer, Copyright (c) 2018 Mark Heath, Andrew Ward & Contributors (MIT).
 miniz (third_party/miniz) is public domain / unlicense, by Rich Geldreich and contributors.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

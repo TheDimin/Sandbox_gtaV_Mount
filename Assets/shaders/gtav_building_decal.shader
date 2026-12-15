@@ -6,7 +6,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 }
 
 MODES
@@ -17,23 +17,23 @@ MODES
 
 COMMON
 {
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 }
 
 struct VertexInput
 {
-	#include "common/vertexinput.hlsl"
+	#include "sbox/common_vertex_input.slangh"
 	float4 vDecalColor : COLOR0 < Semantic( Color ); >;
 };
 
 struct PixelInput
 {
-	#include "common/pixelinput.hlsl"
+	#include "sbox/common_pixel_input.slangh"
 };
 
 VS
 {
-	#include "common/vertex.hlsl"
+	#include "sbox/vertex.slangh"
 
 	float g_flUseDecalVertexTint < Default( 1 ); >;
 
@@ -50,7 +50,7 @@ PS
 	#define BLEND_MODE_ALREADY_SET
 	#define DEPTH_STATE_ALREADY_SET
 	#define S_TRANSLUCENT 1
-	#include "common/pixel.hlsl"
+	#include "sbox/pixel.slangh"
 
 	CreateInputTexture2D( TextureColor, Srgb, 8, "", "_color", "Color,10/10", Default3( 1.0, 1.0, 1.0 ) );
 	CreateInputTexture2D( TextureNormal, Linear, 8, "NormalizeNormals", "_normal", "Normal,10/20", Default3( 0.5, 0.5, 1.0 ) );
@@ -62,9 +62,7 @@ PS
 	RenderState( DepthEnable, true );
 	RenderState( DepthWriteEnable, false );
 	RenderState( DepthFunc, GREATER_EQUAL );
-	// A small constant offset separates coplanar decals. A slope offset
-	// can pull a steep tunnel decal through the road above it.
-	RenderState( DepthBias, 1 );
+	RenderState( DepthBias, 4 );
 	RenderState( BlendEnable, true );
 	RenderState( SrcBlend, SRC_ALPHA );
 	RenderState( DstBlend, INV_SRC_ALPHA );
@@ -83,11 +81,10 @@ PS
 		float coverage = sampleColor.a;
 		if ( g_flDecalMode > 2.5 )
 		{
-			// Runtime distance textures store the glyph contour at the midpoint of the red channel.
 			float distanceValue = sampleColor.r;
 			float width = max( fwidth( distanceValue ), 0.001 );
 			coverage = smoothstep( 0.5 - width, 0.5 + width, distanceValue );
-			clip( coverage - 1.0 / 255.0 );
+
 			m.Albedo = g_vDecalMask.rgb;
 		}
 		else if ( g_flDecalMode > 0.5 )
@@ -96,12 +93,14 @@ PS
 			coverage = saturate( dot( channels, g_vDecalMask.xyz ) );
 			m.Albedo = i.vVertexColor.rgb;
 		}
-		m.Opacity = coverage * i.vVertexColor.a * g_flColorReady;
+		m.Opacity = saturate( coverage * i.vVertexColor.a * g_flColorReady );
+		clip( m.Opacity - 1.0 / 255.0 );
 		if ( g_flHasNormal > 0.5 )
 		{
 			float2 n = g_tNormal.Sample( g_sAniso, uv ).xy * 2 - 1;
 			m.Normal = normalize( n.x * i.vTangentUWs + n.y * i.vTangentVWs + sqrt( saturate( 1 - dot( n, n ) ) ) * normalize( i.vNormalWs.xyz ) );
 		}
-		return ShadingModelStandard::Shade( i, m );
+		float4 shaded = ShadingModelStandard::Shade( i, m );
+		return float4( shaded.rgb, m.Opacity );
 	}
 }

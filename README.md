@@ -1,31 +1,72 @@
 # GTA V Enhanced mount for s&box
 
-This Windows mount reads the map and assets from your GTA V Enhanced installation. Install the .NET 10 SDK and supply your own game files and local archive keys.
+Use the map and assets from your local copy of GTA V Enhanced in Steam s&box on Windows.
 
-## Set the GTA V install path
+## Install
 
-Set `GTA_V_ENHANCED_DIR` to the folder that contains `GTA5_Enhanced.exe` and `common.rpf`. Run this command in PowerShell. Replace the example path with your install path, then start a new editor process.
+1. Close s&box and its editor. Download **[gtav-mount.zip](https://github.com/TheDimin/Sandbox_gtaV_Mount/releases/latest/download/gtav-mount.zip)** from [Releases](https://github.com/TheDimin/Sandbox_gtaV_Mount/releases).
+2. In Steam, open the local files for s&box. Open the `mounts` folder beside `sbox.exe`. Create the folder if necessary.
+3. Extract both folders from the ZIP into `mounts`. Merge the folders and replace the previous mount files when you update.
+4. Check the paths below. Keep the shaders and the NLayer dependency with the installation.
 
-```powershell
-[Environment]::SetEnvironmentVariable('GTA_V_ENHANCED_DIR', 'C:\Games\Grand Theft Auto V Enhanced', 'User')
+```text
+sbox/
+  sbox.exe
+  mounts/
+    gtav/
+      Sandbox.Mounting.GtaV.dll
+      Assets/shaders/
+      licenses/
+    _libraries/
+      NLayer/NLayer.dll
 ```
 
-Without this variable, the mount looks for the Steam or Rockstar installation. Put your local archive keys in `%USERPROFILE%\.ragekit\keys`. See the [ragekit key instructions](https://github.com/RatPrez/ragekit/blob/9d4110ef0fce900787aaeccb52b67fa5402ff41b/docs/archives.md#keys).
+### Connect your GTA V installation
 
-## Build and install
+The mount checks Steam and Rockstar install locations. If detection fails, set the user environment variable `GTA_V_ENHANCED_DIR` to the folder that contains `GTA5_Enhanced.exe` and `common.rpf`.
 
-For the optimized geometry path, use the [Borealis build on TheDimin/sbox-public master](https://github.com/TheDimin/sbox-public/tree/master). From the engine repository, run `Setup.bat`. Then build the engine with `dotnet run --project engine/Tools/SboxBuild/SboxBuild.csproj -- build --config Developer`. Then run this command from the mount repository. Set `SboxEngineDir` to the fork's `game` folder.
+Supply your own local archive keys. The release contains no GTA V game files, keys or audio cache. Keep these files outside the repository.
+
+| Setting | Purpose | Default under `%LOCALAPPDATA%\sbox\gtav` |
+| --- | --- | --- |
+| `GTA_V_KEYS_DIR` | Local archive keys | `keys` |
+| `GTA_V_AUDIO_DECODER` | Optional external audio decoder | `decoder.exe` |
+| `GTA_V_AUDIO_CACHE` | Enhanced audio cache for external decoding | `gta5_enhanced_keys.bin` |
+
+For each setting in the table, use an absolute path. You can also put that path on one line in a file named after the setting, such as `%LOCALAPPDATA%\sbox\gtav\GTA_V_KEYS_DIR.path`. Environment variables take priority.
+
+Start the editor. Enable **Grand Theft Auto V Enhanced** in the project’s **Mounts** settings. Open `mount://gtav/gtav.scene` in the Asset Browser. In the Sandbox gamemode, look for the GTA V section under **Entities**. Use a front door to enter a supported four-wheel car. Other vehicle types can appear as props.
+
+## Build from source
+
+Install the .NET 11 SDK. Open PowerShell in this repository. Set the path to your s&box installation.
 
 ```powershell
-dotnet build -c Release "-p:SboxEngineDir=C:\src\sbox-public\game" -p:GtaVUseForkDirectGeometryUpload=true
+$env:FACEPUNCH_ENGINE = 'C:\Program Files (x86)\Steam\steamapps\common\sbox'
+dotnet build -c Release
 ```
 
-`GtaVUseForkDirectGeometryUpload=true` defines `GTAV_FORK_DIRECT_GEOMETRY_UPLOAD` and enables the fork extensions by default. The mount uses stored geometry when the Borealis GPU renderer is active or on a dedicated server. To build against Facepunch's stock `borealis` branch, omit the geometry option. Both builds render with Borealis when its GPU renderer is active. The stock build supplies geometry through the s&box model API. Existing build commands can still use `GtaVUseBorealisGeometry` as a build-property alias.
+Release is the default configuration. To create the same ZIP as a release, run this command in PowerShell 7.
 
-Copy `Sandbox.Mounting.GtaV.dll`, `Assets`, and `licenses` from `bin/Release` into `game/mounts/gtav` in the engine checkout. The fork build also writes a GTA mount DLL to this folder. Replace that DLL with the one you just built.
+```powershell
+./build/Package.ps1 -SboxEngineDir $env:FACEPUNCH_ENGINE
+```
 
-## Open the map
+The script builds the stock mount in Release mode and checks each file in `artifacts/gtav-mount.zip`. It also writes `gtav-mount.zip.sha256`. Extract the ZIP as described above.
 
-1. Start `game/sbox-dev.exe` from the engine checkout and open an s&box project.
-2. In **Mounts**, enable **Grand Theft Auto V Enhanced** for that project.
-3. Open `mount://gtav/gtav.scene` from the Asset Browser. To inspect a single map section, try `mount://gtav/maps/bh1_02_cutscenetrailer.scene`.
+## Troubleshooting
+
+The Release build excludes the stationary streaming report. Both diagnostic switches default to off in Debug. To investigate streaming or asset fallbacks, build explicitly with `dotnet build -c Debug`. Copy the contents of `bin/Debug` into `mounts/gtav` and `bin/_libraries/NLayer` into `mounts/_libraries/NLayer`. Restart s&box and use the console.
+
+| Command | Result |
+| --- | --- |
+| `gtav_streaming_stall_errors 1` | Report unmet streaming demand after four seconds within 10 metres. |
+| `gtav_debug_fallbacks 1` | Report skipped dictionaries, unsupported horns and vehicle setup fallbacks. |
+
+Use `0` to disable either report. Actual loading and activation failures still appear in the log.
+
+## Publish a release
+
+Run **Package GTA V mount** manually on a branch to check the package in GitHub Actions. Push a version tag such as `v0.2.0` to publish a GitHub Release with the ZIP and its SHA-256 checksum. The workflow builds the stock engine revision specified in `.github/workflows/release.yml`. Update that revision when the required engine API changes.
+
+See the [licence](LICENSE.md) and [third-party notices](ManagedReader/ThirdPartyNotices.txt).

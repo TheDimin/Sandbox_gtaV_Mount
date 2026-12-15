@@ -1,24 +1,35 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Sandbox;
 
 namespace Sandbox.Mounting;
 
-/// <summary>Supplies a scene-local streaming session from the installed GTA mount.</summary>
 public interface IGtaWorldSource
 {
 	IGtaWorldSession StartStreaming( GameObject root );
+	float? GetWeatherRain( string preset ) => null;
 }
 
 public interface IGtaWorldSession : System.IDisposable
 {
 	bool IsCollisionReady( Vector3 worldPosition );
+	void SetMapMode( GtaWorldMapMode mode ) { }
+	void SetTimeOfDay( float hours ) { }
 	void SetCameraView( Vector3 forward ) { }
 	void SetCollisionTrajectories( IReadOnlyList<(Vector3 Position, Vector3 Velocity)> trajectories ) { }
+	void SetNavigationDestinations( IReadOnlyList<Vector3> positions ) { }
+	void SetNavigationPortalPositions( IReadOnlyList<Vector3> positions ) { }
 	void SetWorldVariants( string active, IReadOnlyList<GtaWorldVariant> variants ) { }
 	void Update( Vector3? camera, IReadOnlyList<Vector3> physics, IReadOnlyList<Vector3> interactions );
 	void Update( Vector3 camera, Vector3? physics ) => Update( camera, physics.HasValue ? [physics.Value] : [camera], physics.HasValue ? [physics.Value] : [] );
+}
+
+public enum GtaWorldMapMode
+{
+	Online,
+	Story
 }
 
 public sealed class GtaWorldVariant
@@ -28,11 +39,23 @@ public sealed class GtaWorldVariant
 	[Property] public List<string> Collision { get; set; } = new();
 }
 
-public sealed class GtaWorld : Component, Component.ExecuteInEditor
+public sealed class GtaWorld : Component, Component.ExecuteInEditor, IStreamedTransitionSource
 {
+	[Property] public float TimeOfDay { get; set; } = 12f;
+	[Property] public bool IsWinter { get; set; }
+	[Property, Range( 0f, 1f )] public float VehicleWetness { get; set; }
+	[Property] public string VehicleWetnessPreset { get; set; }
+
+	[Property] public GtaWorldMapMode MapMode { get; set; }
+
 	[Property] public GameObject PhysicsFocus { get; set; }
+
+	[Property, Range( 0, 23 )] public int VehiclePopulationHour { get; set; } = 12;
 	[Property] public string ActiveVariant { get; set; }
 	[Property] public List<GtaWorldVariant> Variants { get; set; } = new();
+
+	public System.IDisposable ReserveDestination( Vector3 position ) => GtaWorldStreamingSystem.ForScene( Scene ).ReserveDestination( position );
+	public bool IsDestinationReady( Vector3 position ) => GtaWorldStreamingSystem.ForScene( Scene ).IsCollisionReady( position );
 
 	protected override void OnEnabled() => GtaWorldStreamingSystem.ForScene( Scene ).Attach( this );
 	protected override void OnDisabled() => GtaWorldStreamingSystem.ForScene( Scene ).Detach( this );
@@ -44,13 +67,12 @@ public sealed class GtaWorldStreamingSystem
 	public static bool LodDebug { get; set; }
 
 	[ConVar( "gtav_lod_scale", Min = 0.1f, Max = 10f, Help = "Multiplier for authored GTA render LOD distances." )]
-	public static float LodScale { get; set; } = 1f;
+	public static float LodScale { get; set; } = 1.2f;
 	GtaWorld world;
 	BaseGameMount mount;
 	IGtaWorldSession session;
 	Task<BaseGameMount> mountRequest;
 
-	// A mount can be loaded after the scene has discovered its game object systems.
 	static readonly ConditionalWeakTable<Scene, GtaWorldStreamingSystem> Systems = new();
 	readonly Scene scene;
 
@@ -59,7 +81,15 @@ public sealed class GtaWorldStreamingSystem
 	internal static GtaWorldStreamingSystem ForScene( Scene scene ) =>
 		Systems.GetValue( scene, static key => new GtaWorldStreamingSystem( key ) );
 
-	/// <summary>True when nearby world collision packets have finished activation at a requested focus.</summary>
+	internal static float GetVehicleWetness( Scene scene )
+	{
+		if ( !Systems.TryGetValue( scene, out var system ) || system.world is not { } world ) return 0f;
+		if ( !string.IsNullOrWhiteSpace( world.VehicleWetnessPreset ) &&
+			Directory.Get( "gtav" ) is IGtaWorldSource source &&
+			source.GetWeatherRain( world.VehicleWetnessPreset.Trim() ) is { } rain ) return rain;
+		return world.VehicleWetness;
+	}
+
 	public bool IsCollisionReady( Vector3 worldPosition ) => session?.IsCollisionReady( worldPosition ) == true;
 
 	internal void Attach( GtaWorld component )
@@ -77,33 +107,71 @@ public sealed class GtaWorldStreamingSystem
 		if ( world != component ) return;
 		hook?.Dispose();
 		hook = null;
-		session?.Dispose();
-		session = null;
 		mount = null;
 		mountRequest = null;
 		world = null;
+		seen.Clear();
+		EndSession();
+	}
+
+	void EndSession()
+	{
+		foreach ( var portal in portals ) portal.Clear();
+		portals.Clear();
+		activePortals.Clear();
+		var previous = session;
+		session = null;
+		previous?.Dispose();
 	}
 
 	readonly List<Vector3> physics = new();
 	readonly List<Vector3> interactions = new();
 	readonly List<(Vector3 Position, Vector3 Velocity)> trajectories = new();
+	readonly List<Vector3> portalDestinations = new();
+	readonly List<GtaNavigationPortal> portals = new();
+	readonly List<GtaNavigationPortal> activePortals = new();
 	readonly HashSet<GameObject> seen = new();
+
+	readonly List<Vector3> destinations = new();
+
+	internal System.IDisposable ReserveDestination( Vector3 position )
+	{
+		destinations.Add( position );
+		return new DestinationReservation( destinations, position );
+	}
+
+	sealed class DestinationReservation( List<Vector3> destinations, Vector3 position ) : System.IDisposable
+	{
+		bool released;
+		public void Dispose()
+		{
+			if ( released ) return;
+			released = true;
+			destinations.Remove( position );
+		}
+	}
 
 	void AddFocus( GameObject obj, Rigidbody body, bool interaction )
 	{
 		if ( interaction ) interactions.Add( obj.WorldPosition );
 		if ( !seen.Add( obj ) ) return;
-		physics.Add( obj.WorldPosition );
-		if ( body.IsValid() && body.Velocity.LengthSquared > 1 )
-		{
-			trajectories.Add( (obj.WorldPosition, body.Velocity) );
-			// Half a second of look-ahead, capped to keep consecutive search areas overlapping.
-			physics.Add( obj.WorldPosition + (body.Velocity * 0.5f).ClampLength( 3000 ) );
-		}
+		var position = obj.WorldPosition;
+		physics.Add( position );
+		if ( !body.IsValid() ) return;
+
+		var velocity = body.Velocity;
+		float minimumSpeed = interaction ? 1f : 39.37008f;
+		if ( velocity.LengthSquared <= minimumSpeed * minimumSpeed ) return;
+		trajectories.Add( (position, velocity) );
+		var ahead = (velocity * 0.5f).ClampLength( 3000 );
+		if ( ahead.LengthSquared >= 78.74016f * 78.74016f ) physics.Add( position + ahead );
 	}
 
-	CameraComponent GetEditorCamera()
+	internal static CameraComponent GetViewCamera( Scene scene )
 	{
+		if ( Application.IsDedicatedServer ) return null;
+		if ( !scene.IsEditor ) return scene.Camera;
+
 		CameraComponent fallback = null;
 		foreach ( var camera in scene.GetAllComponents<CameraComponent>() )
 		{
@@ -111,7 +179,7 @@ public sealed class GtaWorldStreamingSystem
 			if ( camera.GameObject.Tags.Has( "selected_scene_viewport" ) ) return camera;
 			if ( camera.GameObject.Name == "editor_camera" ) fallback ??= camera;
 		}
-		return scene.IsEditor ? fallback : scene.Camera;
+		return fallback ?? scene.Camera;
 	}
 
 	void Update()
@@ -119,8 +187,7 @@ public sealed class GtaWorldStreamingSystem
 		var current = Directory.Get( "gtav" );
 		if ( current != mount || current?.IsMounted != true )
 		{
-			session?.Dispose();
-			session = null;
+			EndSession();
 			mount = current;
 		}
 		if ( current?.IsMounted != true )
@@ -131,8 +198,7 @@ public sealed class GtaWorldStreamingSystem
 		}
 		mountRequest = null;
 		if ( current is not IGtaWorldSource source ) return;
-		var camera = Application.IsDedicatedServer ? null : Application.IsEditor
-			? GetEditorCamera() : scene.Camera;
+		var camera = GetViewCamera( scene );
 		physics.Clear();
 		interactions.Clear();
 		trajectories.Clear();
@@ -148,10 +214,27 @@ public sealed class GtaWorldStreamingSystem
 				if ( body.MotionEnabled && !body.Sleeping && !body.IsProxy ) AddFocus( body.GameObject, body, false );
 		if ( physics.Count == 0 && camera.IsValid() && scene.IsEditor )
 			AddFocus( camera.GameObject, null, true );
-		session ??= source.StartStreaming( world.GameObject );
+		if ( session is null )
+		{
+			session = source.StartStreaming( world.GameObject );
+			portals.AddRange( GtaNavigationPortal.Find( scene, world ) );
+			session.SetNavigationPortalPositions( portals.SelectMany( portal => portal.Positions ).Distinct().ToArray() );
+		}
+		portalDestinations.Clear();
+		activePortals.Clear();
+		foreach ( var portal in portals )
+		{
+			if ( portal.Prepare( physics, portalDestinations ) ) activePortals.Add( portal );
+		}
+		portalDestinations.AddRange( destinations );
+		physics.AddRange( portalDestinations );
 		session.SetCameraView( camera.IsValid() ? camera.WorldRotation.Forward : default );
 		session.SetCollisionTrajectories( trajectories );
+		session.SetNavigationDestinations( portalDestinations );
+		session.SetTimeOfDay( world.TimeOfDay );
+		session.SetMapMode( world.MapMode );
 		session.SetWorldVariants( world.ActiveVariant, world.Variants );
 		session.Update( camera.IsValid() ? camera.WorldPosition : null, physics, interactions );
+		foreach ( var portal in activePortals ) portal.Publish();
 	}
 }

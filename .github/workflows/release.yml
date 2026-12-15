@@ -1,0 +1,58 @@
+name: Package GTA V mount
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: mount
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Facepunch/sbox-public
+          ref: d9176990bee1691e6822e96a106dccc24cf49a67
+          path: stock
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+      - name: Build stock engine references
+        working-directory: stock
+        run: dotnet run --project engine/Tools/SboxBuild/SboxBuild.csproj -- build --config Developer
+      - name: Build and verify the Release package
+        run: ./mount/build/Package.ps1 -SboxEngineDir ./stock/game
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gtav-mount
+          path: |
+            mount/artifacts/gtav-mount.zip
+            mount/artifacts/gtav-mount.zip.sha256
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: gtav-mount
+      - name: Publish verified ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          sha256sum --check gtav-mount.zip.sha256
+          gh release create "$TAG" gtav-mount.zip gtav-mount.zip.sha256 --repo "$GITHUB_REPOSITORY" --verify-tag --title "GTA V Enhanced mount $TAG" --notes "Download gtav-mount.zip. Close s&box and extract both folders directly into the sbox/mounts folder. See the README for GTA V Enhanced and local key requirements."

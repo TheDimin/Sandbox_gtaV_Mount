@@ -5,7 +5,7 @@ HEADER
 
 FEATURES
 {
-	#include "common/features.hlsl"
+	#include "sbox/common_features.slangh"
 }
 
 MODES
@@ -16,22 +16,22 @@ MODES
 
 COMMON
 {
-	#include "common/shared.hlsl"
+	#include "sbox/shared.slangh"
 }
 
 struct VertexInput
 {
-	#include "common/vertexinput.hlsl"
+	#include "sbox/common_vertex_input.slangh"
 };
 
 struct PixelInput
 {
-	#include "common/pixelinput.hlsl"
+	#include "sbox/common_pixel_input.slangh"
 };
 
 VS
 {
-	#include "common/vertex.hlsl"
+	#include "sbox/vertex.slangh"
 
 	PixelInput MainVs( VertexInput i )
 	{
@@ -41,7 +41,7 @@ VS
 
 PS
 {
-	#include "common/pixel.hlsl"
+	#include "sbox/pixel.slangh"
 
 	CreateInputTexture2D( TextureColor, Srgb, 8, "", "_color", "Color,10/10", Default3( 1.0, 1.0, 1.0 ) );
 	CreateInputTexture2D( TextureNormal, Linear, 8, "NormalizeNormals", "_normal", "Normal,10/20", Default3( 0.5, 0.5, 1.0 ) );
@@ -54,19 +54,13 @@ PS
 
 	float4 ShadeGtaWorld( Material m, float dielectricReflectance )
 	  {
-	    // Want it right before the lighting
 	    Decals::Apply( m.WorldPosition, m );
 
-	    // Do our magic alpha to coverage adjustment
 	    AdjustAlphaToCoverage( m );
 
-	    // Depth mode writes only normals and roughness, or nothing but alpha to coverage. Before lighting: its cluster walks
-	    // are wave ops, which the compiler keeps even when their result is dead
 	    if( DepthNormals::WantsDepthNormals() )
 	      return DepthNormals::Output( m.Normal, m.Roughness, m.Opacity );
 
-	    // A lit pass module's normal and roughness for Borealis's screen-space reflections, as the depth-normals pass writes
-	    // them: the forward entry the compiler wraps round its MainPs defines this and writes them (sbox/forward_normals.slangh)
 	    #ifdef FORWARD_NORMALS_KEEP
 	      ForwardNormalsKeep( m.Normal, m.Roughness );
 	    #endif
@@ -76,13 +70,11 @@ PS
 	    if ( dielectricReflectance >= 0.0 )
 	      combinerInput.vSpecularColor = dielectricReflectance.xxx;
 
-	    // Calculate lighting
 	    {
 	      ComputeDirectLighting( lightingTerms, combinerInput );
 	      CalculateIndirectLighting( lightingTerms, combinerInput );
 	    }
 
-	    // Composite lighting terms, apply adjustments
 	    float4 color;
 	    {
 	      float3 vDiffuseAO = CalculateDiffuseAmbientOcclusion( combinerInput, lightingTerms );
@@ -96,7 +88,6 @@ PS
 	      float3 vDiffuse = ( ( lightingTerms.vDiffuse.rgb + lightingTerms.vIndirectDiffuse.rgb ) * combinerInput.vDiffuseColor.rgb ) + combinerInput.vEmissive.rgb;
 	      float3 vSpecular = lightingTerms.vSpecular.rgb + lightingTerms.vIndirectSpecular.rgb;
 
-	      // A surface's own per-light terms, summed by the light loop (sbox/surface_passes.slangh), as emission
 	      #ifdef SURFACE_LIGHT_HOOK
 	        vDiffuse += SurfaceLightTotal();
 	      #endif
@@ -125,8 +116,6 @@ PS
 		float4 color = g_tColor.Sample( g_sAniso, uv );
 		float2 n = g_tNormal.Sample( g_sAniso, uv ).xy * 2.0 - 1.0;
 		float3 tangentNormal = float3( n, sqrt( saturate( 1.0 - dot( n, n ) ) ) );
-		// GTA stores a specular exponent in alpha. Convert it to an approximate
-		// roughness for the s&box standard lighting model.
 		float4 specular = g_tSpecular.Sample( g_sAniso, uv );
 		float reflectance = saturate( dot( specular.rgb, g_vSpecResponse.rgb ) * g_vSpecResponse.a );
 		float exponent = max( 0.0, specular.a * g_flSpecFalloff );

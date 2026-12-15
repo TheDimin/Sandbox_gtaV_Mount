@@ -1,9 +1,18 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project>
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+  </PropertyGroup>
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+  <PropertyGroup>
+    <GtaVStockEngine Condition="'$(GtaVStockEngine)' == '' And '$(GtaVUseForkDirectGeometryUpload)' != 'true' And '$(GtaVUseBorealisGeometry)' != 'true'">true</GtaVStockEngine>
+    <DefineConstants Condition="'$(GtaVStockEngine)' == 'true'">$(DefineConstants);GTAV_STOCK_ENGINE</DefineConstants>
+    <TargetFramework>net11.0</TargetFramework>
+    <GtaVInEngine Condition="'$(GtaVInEngine)' == '' And Exists('../../Sandbox.Engine/Sandbox.Engine.csproj')">true</GtaVInEngine>
+    <GameDir>$(MSBuildProjectDirectory)/../../../game</GameDir>
+    <OutputPath Condition="'$(GtaVInEngine)' == 'true' And $([MSBuild]::IsOSPlatform('Windows'))">$(GameDir)/mounts/gtav</OutputPath>
+    <OutputPath Condition="'$(GtaVMountOutputPath)' != ''">$(GtaVMountOutputPath)</OutputPath>
     <GtaVUseForkDirectGeometryUpload Condition="'$(GtaVUseForkDirectGeometryUpload)' == '' And '$(GtaVUseBorealisGeometry)' != ''">$(GtaVUseBorealisGeometry)</GtaVUseForkDirectGeometryUpload>
     <GtaVUseForkDirectGeometryUpload Condition="'$(GtaVUseForkDirectGeometryUpload)' == ''">false</GtaVUseForkDirectGeometryUpload>
-    <GtaVUseForkExtensions Condition="'$(GtaVUseForkExtensions)' == ''">$(GtaVUseForkDirectGeometryUpload)</GtaVUseForkExtensions>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <SboxEngineDir Condition="'$(SboxEngineDir)' == ''">$(FACEPUNCH_ENGINE)</SboxEngineDir>
@@ -12,20 +21,33 @@
     <GenerateDependencyFile>false</GenerateDependencyFile>
   </PropertyGroup>
   <PropertyGroup Condition="'$(GtaVUseForkDirectGeometryUpload)' == 'true'">
-    <DefineConstants>$(DefineConstants);GTAV_FORK_DIRECT_GEOMETRY_UPLOAD</DefineConstants>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(GtaVUseForkExtensions)' == 'true'">
-    <DefineConstants>$(DefineConstants);GTAV_FORK_EXTENSIONS</DefineConstants>
+    <DefineConstants>$(DefineConstants);GTAV_BOREALIS_GEOMETRY</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="GtaVehicleCoverage" />
+    <PackageReference Include="NLayer" Version="3.0.1" GeneratePathProperty="true" />
+    <ProjectReference Include="../../Sandbox.Engine/Sandbox.Engine.csproj" Private="false" Condition="'$(GtaVInEngine)' == 'true'" />
+    <ProjectReference Include="../../Sandbox.Mounting/Sandbox.Mounting.csproj" Private="false" Condition="'$(GtaVInEngine)' == 'true'" />
     <AssemblyMetadata Include="Ident" Value="gtav" />
-    <Reference Include="$(SboxManagedDir)/Sandbox.*.dll" Exclude="$(SboxManagedDir)/Sandbox.Mounting.GtaV.dll;$(SboxManagedDir)/Sandbox.Test.*.dll" Private="false" />
-    <Reference Include="$(SboxManagedDir)/Borealis*.dll" Private="false" Condition="'$(GtaVUseForkDirectGeometryUpload)' == 'true'" />
+    <Reference Condition="'$(GtaVInEngine)' != 'true'" Include="$(SboxManagedDir)/Sandbox.*.dll" Exclude="$(SboxManagedDir)/Sandbox.Mounting.GtaV.dll;$(SboxManagedDir)/Sandbox.Test.*.dll" Private="false" />
+    <Reference Include="$(SboxManagedDir)/Borealis.Source2.dll" Private="false" Condition="'$(GtaVInEngine)' != 'true' And '$(GtaVUseForkDirectGeometryUpload)' != 'true'" />
+    <Reference Include="$(SboxManagedDir)/Borealis*.dll" Private="false" Condition="'$(GtaVInEngine)' != 'true' And '$(GtaVUseForkDirectGeometryUpload)' == 'true'" />
     <None Update="ManagedReader/ThirdPartyNotices.txt" TargetPath="licenses/ThirdPartyNotices.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="LICENSE.md" TargetPath="licenses/Facepunch-MIT.md" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Assets/**/*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-  <Target Name="CheckSboxEngine" BeforeTargets="ResolveReferences">
+  <Target Name="CheckSboxEngine" BeforeTargets="ResolveReferences" Condition="'$(GtaVInEngine)' != 'true'">
     <Error Condition="!Exists('$(SboxManagedDir)/Sandbox.Engine.dll')" Text="Set SboxEngineDir to the s&amp;box installation directory." />
   </Target>
+  <Target Name="UseHostMountDependencies" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" />
+    </ItemGroup>
+  </Target>
+  <Target Name="CopyGtaAudioDecoder" AfterTargets="Build">
+    <Copy SourceFiles="$(PkgNLayer)/lib/net8.0/NLayer.dll"
+          DestinationFolder="$(OutputPath)/../_libraries/NLayer"
+          SkipUnchangedFiles="true" />
+  </Target>
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
 </Project>
